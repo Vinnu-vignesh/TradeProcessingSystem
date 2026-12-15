@@ -4,8 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import com.crankuptheamps.client.Client
 import Model.DataModel.Trade
-import SimpleLogics.TradeLib.{checkTradeId, dbConnect, disconnect, insertValidTrade}
-
+import SimpleLogics.TradeLib.{dbConnect, disconnect, insertValidTrade}
 
 object Executor {
 
@@ -21,7 +20,7 @@ object Executor {
   tradeValidator.logon()
   println("VALIDATOR CONNECTED TO AMPS")
 
-  private def isValid(trade: Trade): Boolean = {
+  private def isValid(trade: Trade): String = {
 
     val validResponse = tradeValidator.subscribe("trade.validTradeResonse")
     try {
@@ -30,19 +29,14 @@ object Executor {
 
       // Serialized
       val validatorJsonObj = mapper.writeValueAsString(trade)
-      tradeValidator.publishFlush()
       tradeValidator.publish("trade.validator", validatorJsonObj)
+      tradeValidator.publishFlush()
 
-      val res = validResponse.next()
-      res.getData match {
-        case "VALID" => true
-        case "INVALID" => false
-        case _ => false
-      }
+      validResponse.next().getData
     }
     catch {
       case exp: Exception => println(s"Trade validator Error! -> ${exp.getMessage}")
-        false
+        "REJECTED"
     }
     finally {
       validResponse.close()
@@ -63,19 +57,21 @@ object Executor {
           val tradeObj: Trade = mapper.readValue(tradeJson.getData, classOf[Trade])
 
           // validate the trade object
-          if (isValid(tradeObj))
-            insertValidTrade(tradeObj) match {
-              case 1 =>
-                tradeValidator.publish("trade.processResult", mapper.writeValueAsString("SUCCESS"))
-              case _ =>
-                tradeValidator.publish("trade.processResult", mapper.writeValueAsString("FAILED"))
-            }
-          else {
-            if (!checkTradeId(tradeObj.tradeId))
+          isValid(tradeObj) match {
+            case "VALID" =>
+              insertValidTrade(tradeObj) match {
+                case 1 =>
+                  tradeValidator.publish("trade.processResult", mapper.writeValueAsString("SUCCESS"))
+                case _ =>
+                  tradeValidator.publish("trade.processResult", mapper.writeValueAsString("FAILED"))
+              }
+            case "DUPLICATE" =>
               tradeValidator.publish("trade.processResult", mapper.writeValueAsString("DUPLICATE"))
-            else
+            case "REJECTED" =>
               tradeValidator.publish("trade.processResult", mapper.writeValueAsString("REJECTED"))
-          }
+            case _ =>
+              tradeValidator.publish("trade.processResult", mapper.writeValueAsString("REJECTED"))
+            }
         }
       }
       finally {
