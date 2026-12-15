@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.scala.DefaultScalaModule
 import com.crankuptheamps.client.Client
 import Model.DataModel.Trade
-import SimpleLogics.TradeLib.{checkTradeId, dbConnect, disconnect}
+import SimpleLogics.TradeLib.{dbConnect, disconnect}
+
+import scala.collection.mutable
 
 
 object TradeValidator {
@@ -25,8 +27,7 @@ object TradeValidator {
         trade.quantity > 0 &&
         trade.price > 0 &&
         (trade.tradeType == "BUY" || trade.tradeType == "SELL") &&
-        trade.status == "NEW" &&
-        checkTradeId(trade.tradeId)
+        trade.status == "NEW"
   }
 
   def main(args: Array[String]): Unit = {
@@ -35,7 +36,8 @@ object TradeValidator {
       val tradeStream = validateEngine.subscribe("trade.validator")
 
       try {
-
+        var flag = false
+        val tradeIds: mutable.Set[String] = mutable.Set()
         val itr = tradeStream.iterator()
         while (itr.hasNext) {
           val tradeJson = itr.next()
@@ -43,9 +45,13 @@ object TradeValidator {
           // deserialize the trade
           val trade: Trade = mapper.readValue(tradeJson.getData, classOf[Trade])
 
-          if (validateTrade(trade)) {
-            validateEngine.publish("trade.validTradeResonse", "VALID")
+          flag = tradeIds.add(trade.tradeId)
+
+          if (!flag) {
+            validateEngine.publish("trade.validTradeResonse", "DUPLICATE")
           }
+          else if (validateTrade(trade))
+            validateEngine.publish("trade.validTradeResonse", "VALID")
           else
             validateEngine.publish("trade.validTradeResonse", "INVALID")
 
