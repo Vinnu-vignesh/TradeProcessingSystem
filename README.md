@@ -1,6 +1,6 @@
 # Trade Processing System
 
-A distributed trade processing system written in **Scala 2.13**, built with **Gradle**. It demonstrates an event-driven, multi-process architecture where a client application, an executor service, and a validation engine communicate through a **60EAST AMPS** message broker and persist state in **Microsoft SQL Server**.
+A trade processing system written in **Scala 2.13.18**, built with **Gradle**. It demonstrates an event-driven, multi-process architecture where a client application, an executor service, and a validation engine communicate through an **AMPS** message broker and persist state in **Microsoft SQL Server**.
 
 ---
 
@@ -8,13 +8,12 @@ A distributed trade processing system written in **Scala 2.13**, built with **Gr
 
 | Component | Technology |
 |---|---|
-| Language | Scala 2.13 (JVM 21 toolchain) |
+| Language | Scala 2.13.18 (JVM 21 toolchain) |
 | Build | Gradle 8.14 (`scala` + `application` plugins) |
 | Messaging | 60EAST AMPS (`amps-client 5.3.5`) over `tcp://localhost:9007/amps/json` |
 | Serialization | Jackson (`jackson-databind` + `jackson-module-scala`) |
 | Database | Microsoft SQL Server via JDBC (`mssql-jdbc 13.6.3`) |
 | DB Access | ScalikeJDBC (query DSL, connection pooling) |
-| Testing | ScalaTest + JUnit |
 
 ---
 
@@ -86,6 +85,47 @@ The system runs as **three independent JVM processes** that talk to each other t
 | `trade.processResult` | Executor | Main | `SUCCESS` / `FAILED` / `DUPLICATE` / `REJECTED` |
 
 ---
+
+## DATABASE CReation code (run in ssms to create tables if you want to really feel the project)
+
+
+create database TradeProcessingSystem
+use TradeProcessingSystem
+
+create table Accounts (
+	accountId varchar(15) primary key,
+	customerId varchar(20) not null,
+	balance decimal(20,4) default 0,
+	isActive Bit default 0,
+	createdAt DATETIME2 default getdate(),
+       foreign key (customerId) references Customers(customerId));
+       );
+
+	
+create table Customers (
+	customerId varchar(20) primary key,
+	name varchar(50) not null,
+	email varchar(50) unique,
+	createdAt datetime2 default getdate(),
+	);
+	
+	
+create table Trades (
+	tradeId varchar(20) primary key,
+	accountId varchar(15) not null,
+	symbol varchar(10),
+	tradeType varchar(10),
+	quantity int,
+	price decimal(20,4),
+	charges decimal(18,3),
+	currency varchar(10),
+	status varchar(10),
+	foreign key (accountId) references Accounts(accountId)
+       );
+       
+create table CurrentUser (
+       name varchar(50), email varchar(50)
+       );
 
 ## Database Schema
 
