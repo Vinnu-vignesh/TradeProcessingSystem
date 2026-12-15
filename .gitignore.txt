@@ -1,0 +1,21 @@
+# Gradle & Build Artifacts
+.gradle/
+build/
+target/
+out/
+*.class
+*.jar
+
+# IntelliJ IDEA & IDE
+.idea/
+*.iml
+.bsp/
+.metals/
+
+# Environment & Secrets
+.env
+*.log
+
+# Windows OS files
+Thumbs.db
+Desktop.ini
