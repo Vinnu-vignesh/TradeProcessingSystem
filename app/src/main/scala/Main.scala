@@ -149,18 +149,20 @@ object Main {
                 // deserialize the responses and printing back
                 var i = 0
                 var validTradeCount = 0
+                var duplicates = 0
                 val itr = tradeResponses.iterator()
                 while(i < numOfTrades && itr.hasNext) {
                   val tradeRes = itr.next()
                   // deserialize
                   val result = mapper.readValue(tradeRes.getData, classOf[String])
-                  println(s"Trade Result: $result")
+                  println(s"Trade Result: $result - $i")
+                  if (result.equals("DUPLICATE")) duplicates += 1
                   if (result.equals("SUCCESS")) validTradeCount += 1
                   i += 1
                 }
 
                 println("======= TRADE PROCESSING RESULT =======")
-                println(s"Total Trades: $numOfTrades\nValid Inserted Trades: $validTradeCount")
+                println(s"Total Trades: $numOfTrades\nValid Inserted Trades: $validTradeCount\nDuplicates: $duplicates")
               }
               finally {
                 tradeResponses.close()
