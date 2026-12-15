@@ -79,18 +79,7 @@ object TradeLib {
     }
     else "Insufficient Funds!"
   }
-
-  def checkTradeId(tradeId: String): Boolean = {
-    val exist = DB.readOnly {implicit session =>
-      sql"""SELECT COUNT(*) FROM Trades WHERE tradeId = $tradeId"""
-        .map(rs => rs.int(1)).single.apply()
-    }
-    exist match {
-      case Some(0) => true
-      case Some(_) => false
-      case None => false
-    }
-  }
+  
 
   def fetchCustomerId: String = {
     val cusId = DB.readOnly {implicit session =>
@@ -154,10 +143,10 @@ object TradeLib {
     }
   }
 
-  def assignStatus(trade: Trade): String = {
-    if (checkTradeId(trade.tradeId)) "SUCCESS"
-    else "DUPLICATE"
-  }
+//  def assignStatus(trade: Trade): String = {
+//    if (checkTradeId(trade.tradeId)) "SUCCESS"
+//    else "DUPLICATE"
+//  }
 
   def insertValidTrade(trade: Trade): Int = {
     try {
@@ -165,8 +154,8 @@ object TradeLib {
         sql"""INSERT INTO Trades
               (tradeId, accountId, symbol, tradeType, quantity, price, charges, currency, status)
               VALUES
-              ($getTradeId, $fetchAccountId, ${trade.symbol}, ${trade.tradeType}, ${trade.quantity},
-              ${trade.price}, ${trade.charges}, ${trade.currency}, ${assignStatus(trade)})"""
+              (${trade.tradeId}, $fetchAccountId, ${trade.symbol}, ${trade.tradeType}, ${trade.quantity},
+              ${trade.price}, ${trade.charges}, ${trade.currency}, 'SUCCESS')"""
           .update.apply()
       }
       insertCount
