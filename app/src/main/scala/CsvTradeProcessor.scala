@@ -11,12 +11,6 @@ object CsvTradeProcessor {
   private val ampsConn = getAmpsConn
   val file = "C:\\Users\\vigne\\OneDrive\\Desktop\\TradeProcessingSystem\\app\\src\\main\\scala\\trades.csv"
 
-  def getCsvSize: Int = {
-    Using.resource(Source.fromFile(file)) { file =>
-      file.getLines().drop(1).count(_.trim.nonEmpty)
-    }
-  }
-
   def readCSV(
                filePath: String = file
              ): Int = {
