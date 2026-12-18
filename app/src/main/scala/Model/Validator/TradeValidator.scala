@@ -1,71 +1,31 @@
 package Model.Validator
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.scala.DefaultScalaModule
-import com.crankuptheamps.client.Client
 import Model.DataModel.Trade
-import SimpleLogics.TradeLib.{dbConnect, disconnect}
+import SimpleLogics.TradeLib.{accountExists, checkTradeId}
 
 import scala.collection.mutable
 
-
 object TradeValidator {
 
-  dbConnect()
-  println("Validator to Database Connection ESTABLISHED!")
+  // Accounts are inserted once, so an already verified id never needs another lookup
+  private val openAccounts = mutable.HashSet.empty[String]
 
-  val mapper: ObjectMapper = new ObjectMapper().registerModule(DefaultScalaModule)
+  private def hasAccount(accId: String): Boolean =
+    openAccounts.contains(accId) || {
+      val found = accountExists(accId)
+      if (found) openAccounts += accId
+      found
+    }
 
-  private val validateEngine = new Client("validateEngine")
-  validateEngine.connect("tcp://localhost:9007/amps/json")
-  validateEngine.logon()
-  println("VALIDATE_ENGINE CONNECTED TO AMPS")
-
-  private def validateTrade(trade: Trade): Boolean = {
+  def validateTrade(trade: Trade): Boolean = {
     trade.tradeId.nonEmpty &&
-        trade.symbol.nonEmpty &&
-        trade.quantity > 0 &&
-        trade.price > 0 &&
-        (trade.tradeType == "BUY" || trade.tradeType == "SELL") &&
-        trade.status == "NEW"
-  }
-
-  def main(args: Array[String]): Unit = {
-
-    try {
-      val tradeStream = validateEngine.subscribe("trade.validator")
-
-      try {
-        var flag = false
-        val tradeIds: mutable.Set[String] = mutable.Set()
-        val itr = tradeStream.iterator()
-        while (itr.hasNext) {
-          val tradeJson = itr.next()
-
-          // deserialize the trade
-          val trade: Trade = mapper.readValue(tradeJson.getData, classOf[Trade])
-
-          flag = tradeIds.add(trade.tradeId)
-
-          if (!flag) {
-            validateEngine.publish("trade.validTradeResonse", "DUPLICATE")
-          }
-          else if (validateTrade(trade))
-            validateEngine.publish("trade.validTradeResonse", "VALID")
-          else
-            validateEngine.publish("trade.validTradeResonse", "INVALID")
-
-        }
-      }
-      finally {
-        tradeStream.close()
-      }
-
-    }
-    finally {
-      disconnect()
-    }
-
+      trade.symbol.nonEmpty &&
+      trade.quantity > 0 &&
+      trade.price > 0 &&
+      (trade.tradeType == "BUY" || trade.tradeType == "SELL") &&
+      trade.status == "NEW" &&
+      hasAccount(trade.accountId) && // otherwise the FK on Trades.accountId rejects the whole batch
+      !checkTradeId(trade.tradeId)
 
   }
 }
