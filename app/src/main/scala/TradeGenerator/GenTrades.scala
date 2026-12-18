@@ -17,7 +17,8 @@ object GenTrades {
     val rand = new Random()
 
     (1 to count).map { i =>
-      val tradeId = f"TRD${100000 + i}" // Unique sequential IDs: TRD100001 -> TRD100100
+      //val tradeId = f"TRD${1000000 + i}" // Unique sequential IDs: TRD100001 -> TRD100100
+      val tradeId = f"TRD1001"
       val symbol = symbols(rand.nextInt(symbols.length))
       val tradeType = tradeTypes(rand.nextInt(tradeTypes.length))
 
