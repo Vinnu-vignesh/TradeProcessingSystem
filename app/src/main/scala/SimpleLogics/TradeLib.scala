@@ -3,8 +3,12 @@ package SimpleLogics
 import scala.io.StdIn._
 import scala.util.Random
 import Model.DataModel.Trade
+import com.crankuptheamps.client.Client
 import scalikejdbc._
+
 import scala.math.BigDecimal.javaBigDecimal2bigDecimal
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.scala.DefaultScalaModule
 
 
 object TradeLib {
@@ -15,9 +19,12 @@ object TradeLib {
   )
 
   private val URL = "jdbc:sqlserver://localhost:1433;databaseName=TradeProcessingSystem;" +
-    "encrypt=true;trustServerCertificate=true"
+    "encrypt=true;trustServerCertificate=true;sendStringParametersAsUnicode=false"
   private val USER = "trade"
   private val PASSWORD = "trade@123"
+
+  private var currentUserCustId: String = ""
+  private var currentUserAccId: String = ""
 
   def dbConnect(): Unit = {
     Class.forName("com.microsoft.sqlserver.jdbc.SQLServerDriver")
@@ -44,6 +51,18 @@ object TradeLib {
     (qty * price) * 0.02 // 2% charges applied
   }
 
+  def getMapper: ObjectMapper = {
+    val mapper = new ObjectMapper().registerModule(DefaultScalaModule)
+    mapper
+  }
+
+  def getAmpsConn: Client = {
+    val tradeClient = new Client("OrderManager")
+    tradeClient.connect("tcp://localhost:9007/amps/json")
+    tradeClient.logon()
+    tradeClient
+  }
+
   def getCurrentBalance: BigDecimal = {
     val balance = DB.autoCommit {implicit session =>
       sql"""SELECT balance FROM Accounts where accountId = $fetchAccountId"""
@@ -54,6 +73,21 @@ object TradeLib {
       case None => BigDecimal(0)
     }
   }
+
+  def checkTradeId(tradeId: String): Boolean = {
+    DB.readOnly {implicit session =>
+      sql"""SELECT TOP 1 1 FROM Trades WHERE tradeId = $tradeId"""
+        .map(rs => rs.int(1)).single.apply().isDefined
+    }
+  }
+
+  def accountExists(accountId: String): Boolean = {
+    DB.readOnly {implicit session =>
+      sql"""SELECT TOP 1 1 FROM Accounts WHERE accountId = $accountId"""
+        .map(rs => rs.int(1)).single.apply().isDefined
+    }
+  }
+
 
   def credit(amount: BigDecimal): String = {
     val res = DB.autoCommit {implicit session =>
@@ -79,7 +113,7 @@ object TradeLib {
     }
     else "Insufficient Funds!"
   }
-  
+
 
   def fetchCustomerId: String = {
     val cusId = DB.readOnly {implicit session =>
@@ -106,17 +140,6 @@ object TradeLib {
     }
   }
 
-  def getUserAmount: BigDecimal = {
-    val balance = DB.readOnly {implicit session =>
-      sql"""SELECT balance FROM Accounts WHERE accountId = $fetchAccountId"""
-        .map(rs => rs.bigDecimal(1)).single.apply()
-    }
-    balance match {
-      case Some(bal) => bal
-      case None => 0
-    }
-  }
-
 
   def takeTradeData(): Option[Trade] = {
     println("Enter Trade Details...")
@@ -132,35 +155,42 @@ object TradeLib {
     print("Currency: ")
     val currency = readLine().toUpperCase()
 
-    if (qty * buyPrice + charges <= getUserAmount) {
-      val tradeObj = Trade(getTradeId, getAccountId, sym, tradeType, qty, buyPrice, charges, currency, "NEW")
+    val currentAmount = getCurrentBalance
+    if (qty * buyPrice + charges <= currentAmount) {
+      val tradeObj = Trade(getTradeId, fetchAccountId, sym, tradeType, qty, buyPrice, charges, currency, "NEW")
       Some(tradeObj)
     }
     else {
       println(f"Insufficient Funds\n" +
-      s"Amount Needed: ${qty * buyPrice + charges}\nCurrent Balance: ${getUserAmount}")
+      s"Amount Needed: ${qty * buyPrice + charges}\nCurrent Balance: $currentAmount")
       None
     }
   }
 
-//  def assignStatus(trade: Trade): String = {
-//    if (checkTradeId(trade.tradeId)) "SUCCESS"
-//    else "DUPLICATE"
-//  }
-
-  def insertValidTrade(trade: Trade): Int = {
-    try {
-      val insertCount = DB.autoCommit {implicit session =>
-        sql"""INSERT INTO Trades
-              (tradeId, accountId, symbol, tradeType, quantity, price, charges, currency, status)
-              VALUES
-              (${trade.tradeId}, $fetchAccountId, ${trade.symbol}, ${trade.tradeType}, ${trade.quantity},
-              ${trade.price}, ${trade.charges}, ${trade.currency}, 'SUCCESS')"""
-          .update.apply()
-      }
-      insertCount
+  def insertValidTrades(trades: Seq[Trade]): Unit = {
+    val batchParams: Seq[Seq[(String,Any)]] = trades.map {trade =>
+      Seq(
+        "tradeId"   -> trade.tradeId,
+        "accountId" -> trade.accountId,
+        "symbol"    -> trade.symbol,
+        "tradeType" -> trade.tradeType,
+        "quantity"  -> trade.quantity,
+        "price"     -> trade.price,
+        "charges"   -> trade.charges,
+        "currency"  -> trade.currency,
+        "status"    -> trade.status
+      )
+    }
+    DB.localTx {implicit session =>
+        sql"""INSERT INTO Trades (
+        tradeId, accountId, symbol, tradeType, quantity, price, charges, currency, status
+      ) VALUES (
+        {tradeId}, {accountId}, {symbol}, {tradeType}, {quantity}, {price}, {charges}, {currency}, {status}
+      )
+    """.batchByName(batchParams: _*).apply()
     }
   }
+
 
   def createDefaultAccount(customerId: String): Unit = {
     try {
