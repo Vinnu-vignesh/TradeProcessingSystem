@@ -35,8 +35,9 @@ TradeProcessingSystem/
 │       │   │       └── TradeValidator.scala# Service 3: business-rule validation engine
 │       │   ├── SimpleLogics/
 │       │   │   └── TradeLib.scala          # DB layer: connection, auth, credit/debit, trade CRUD
-│       │   └── TradeGenerator/
-│       │       └── GenTrades.scala         # Random batch trade generator (incl. invalid trades)
+│       │   ├── TradeGenerator/				
+│       │   │   └── GenTrades.scala			# Random batch trade generator (incl. invalid trades)
+│       │   ├──CsvTradeProcessor            # Extracts trades from csv file                   
 │       └── test/scala/
 │           └── AppSuite.scala              # Test suite
 ├── gradle/
