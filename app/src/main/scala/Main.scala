@@ -1,9 +1,8 @@
 import scala.io.StdIn.{readDouble, readLine}
 import Model.DataModel.Trade
 import SimpleLogics.TradeLib._
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.scala.DefaultScalaModule
-import com.crankuptheamps.client.Client
+import scala.concurrent.Future
+import scala.concurrent.ExecutionContext.Implicits.global
 
 object Main {
 
@@ -12,12 +11,10 @@ object Main {
   println("Database Connection ESTABLISHED!")
 
   // Serialization - Trade Object into JSON and vice versa
-  val mapper: ObjectMapper = new ObjectMapper().registerModule(DefaultScalaModule)
+  getMapper
 
   // Amps Connection
-  private val tradeClient = new Client("OrderManager")
-  tradeClient.connect("tcp://localhost:9007/amps/json")
-  tradeClient.logon()
+  private val ampConn = getAmpsConn
 
   private def registerAndLogin(): Boolean = {
     registerCustomer() match {
@@ -58,7 +55,7 @@ object Main {
          user = false
      }
       /**
-       * As soon ass registration happens successfully, a default bank account is created
+       * As soon as registration happens successfully, a default bank account is created
        * for each user with initial balance 0.00.
        *
        * DataBase Structure -> Customers, Accounts, Trades
@@ -103,18 +100,19 @@ object Main {
 
               if (trade.isDefined) {
                 // Serialization
-                val jsonObj = mapper.writeValueAsString(trade)
+                val tradeList: List[Trade] = List(trade.get)
+                val jsonObj = getMapper.writeValueAsString(tradeList)
 
                 // Waiting for the Trade Status Response
-                val tradeResponse = tradeClient.subscribe("trade.processResult")
+                val tradeResponse = ampConn.subscribe("trade.processResult")
                 try {
                   println("Listening for Trade Response...")
 
-                  tradeClient.publishFlush()
-                  tradeClient.publish("trade.orders", jsonObj)
+                  ampConn.publish("trade.orders", jsonObj)
+                  ampConn.publishFlush()
 
                   // Deserialize and check for the response
-                  val result = mapper.readValue(tradeResponse.next().getData, classOf[String])
+                  val result = getMapper.readValue(tradeResponse.next().getData, classOf[String])
                   println(s"Trade Result: $result")
 
                   // only if the trade is processed successfully, then the amount is debited
@@ -129,44 +127,66 @@ object Main {
                 }
               }
             case "4" =>
-              println("============== Trades Batch Processing ============")
-              print("How many trades do you want to process: ")
-              val numOfTrades = readLine().toInt
-              val tradesList: List[Trade] = TradeGenerator.GenTrades.generateTrades(numOfTrades,fetchAccountId)
 
               // Waiting for the Trade Status Responses
-              val tradeResponses = tradeClient.subscribe("trade.processResult")
+              val tradeResponses = ampConn.subscribe("trade.processResult")
+              tradeResponses.timeout(15000) // stop waiting when the Executor goes silent
+              var numOfTrades = 0
+
+              println("============== Trades Batch Processing ============")
+              print("1: CSV file Processor\n2: List of Trades processor\nEnter your option(1/2): ")
+              readLine() match {
+                case "1" =>
+                  numOfTrades = CsvTradeProcessor.readCSV()
+                  CsvTradeProcessor.shutdown()
+                  println(s"Published $numOfTrades trades from CSV")
+                  println("Listening for Trade Responses...")
+
+                case "2" =>
+                  print("How many trades do you want to process: ")
+                  numOfTrades = readLine().toInt
+                  val trades: List[Trade] = TradeGenerator.GenTrades.generateTrades(numOfTrades, fetchAccountId)
+                  println("Listening for Trade Responses...")
+
+                  // trades publishing loop
+                  trades.grouped(1000).foreach { trades =>
+                    val tradeObj = getMapper.writeValueAsString(trades)
+                    ampConn.publish("trade.orders", tradeObj)
+                  }
+                  ampConn.publishFlush()
+              }
               try {
-                println("Listening for Trade Responses...")
-
-                // trades publishing loop
-                tradesList.take(numOfTrades).foreach { trade =>
-                  val tradeObj = mapper.writeValueAsString(trade)
-                  tradeClient.publish("trade.orders", tradeObj)
-                }
-                tradeClient.publishFlush()
-
-                // deserialize the responses and printing back
                 var i = 0
                 var validTradeCount = 0
                 var duplicates = 0
+                var rejects = 0
+                var failed = 0
+                var listening = true
                 val itr = tradeResponses.iterator()
-                while(i < numOfTrades && itr.hasNext) {
+                while(i < numOfTrades && listening && itr.hasNext) {
                   val tradeRes = itr.next()
-                  // deserialize
-                  val result = mapper.readValue(tradeRes.getData, classOf[String])
-                  println(s"Trade Result: $result - $i")
-                  if (result.equals("DUPLICATE")) duplicates += 1
-                  if (result.equals("SUCCESS")) validTradeCount += 1
-                  i += 1
+                  if (tradeRes == null) listening = false // no further result will arrive
+                  else {
+                    // deserialize
+                    val result = getMapper.readValue(tradeRes.getData, classOf[String])
+                    //println(s"Trade Result: $result - $i")
+                    if (i % 1000 == 0) println(s"$i/$numOfTrades")
+                    if (result.equals("DUPLICATE")) duplicates += 1
+                    if (result.equals("REJECTED")) rejects += 1
+                    if (result.equals("FAILED")) failed += 1
+                    i += 1
+                  }
                 }
 
                 println("======= TRADE PROCESSING RESULT =======")
-                println(s"Total Trades: $numOfTrades\nValid Inserted Trades: $validTradeCount\nDuplicates: $duplicates")
+                println(s"Expected Trades: $numOfTrades\nResults Received: $i\nDuplicates: $duplicates\nRejections: $rejects" +
+                  s"\nInsert Failures: $failed\nValid Inserted Trades: ${numOfTrades-(duplicates+rejects+failed)}")
+                if (i < numOfTrades) println(s"WARNING: $numOfTrades-$i trades never reported a result")
               }
               finally {
                 tradeResponses.close()
               }
+
             case _ => println("Enter either 1 or 2 only!")
           }
         }
@@ -176,7 +196,7 @@ object Main {
       case exp:NumberFormatException => println(s"Incorrect Value provided: ${exp.getMessage}")
     }
     finally {
-      tradeClient.close()
+      ampConn.close()
       disconnect()
       println("Database Connection CLOSED!")
     }
